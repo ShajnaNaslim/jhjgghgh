@@ -1,0 +1,891 @@
+var ServerTime = null;
+var OrderCreation = {
+    GetAllInquiry: function () {
+        $.getJSON("/Supplier/GetAllInquiryNumber", function (res) {
+            if (Array.isArray(res)) {
+                $("#InquiryNumber").empty().append($("<option/>").text("SELECT").val(''));
+                $.each(res, function (i, obj) {
+                    $("#InquiryNumber").append($("<option>").val(obj.doC_NO).text(obj.doC_NO));
+                });
+            } else {
+                console.error("Response is not an array:", res);
+            }
+        });
+    },
+    GetResponseMainDtails: function (inquiryNumber) {
+        inquiryNumber = $("#InquiryNumber option:selected").text();
+        $.ajax({
+            url: '/Supplier/GetResponseMainDetailsForOrder',
+            type: 'GET',
+            data: { inquiryNumber: inquiryNumber },
+            success: function (data) {
+                if ($.fn.DataTable.isDataTable('#orderDetailsTable')) {
+                    $('#orderDetailsTable').DataTable().destroy();
+                }
+
+                $('#orderDetailsTable').DataTable({
+                    data: data,
+                    columns: [
+
+                        {
+                            data: null, render: function () {
+                                return '<input type="checkbox" class="checkbox">';
+                            }
+                        },
+                        {
+                            data: null, title: 'Sl No', render: function (data, type, row, meta) {
+                                return meta.row + 1;
+                            }
+                        },
+                        { data: 'doC_NO', title: 'DOC NO', className: 'doc_no' },
+                        { data: 'inquirY_DOC_NO', title: 'INQUIRY_DOC_NO' },
+                        { data: 'remarks', title: 'REMARKS' },
+                        { data: 'supplieR_CODE', title: 'SUPPLIER_CODE' },
+                        { data: 'total', title: 'TOTAL' },
+
+                        {
+                            data: null, title: 'VIEW', render: function (data, type, row, meta) {
+                                return '<button class="btn" type="button" id="btnresView" data-rowid="' + row.supplieR_CODE + '"><i class="fas fa-eye" style="color: #417642;"></i></button>'
+                                //return '<button class="btn btn-view" type="button" id="btnView" data-docno="' + row.supplieR_CODE + '"><i class="fas fa-eye" style="color: #417642;"></i></button>'
+                            }
+                        }
+                    ],
+                    columnDefs: [
+                        { orderable: false, targets: 0 }
+                    ],
+                    responsive: true,
+                    paging: true,
+                    searching: true,
+                    scrollY: '300px',
+                    scrollX: true,  // Enable horizontal scrolling   
+                    scrollCollapse: true,
+                    ordering: false,
+                    fixedHeader: true
+
+                });
+
+            },
+            error: function (error) {
+                console.error("AJAX error", error);
+            }
+        });
+    },
+    GetResponseDetailsForOrder: function (docNo) {
+        $.ajax({
+            url: '/Supplier/GetResponseDetailsForOrder',
+            type: 'GET',
+            data: { docNo: docNo },
+            success: function (response) {
+                // Populate modal with response data
+                $('#docno').val(response.doC_NO);
+                $('#txtInqdocno').val(response.inquirY_DOC_NO);
+                $('#txtSuplrcode').val(response.supplieR_CODE);
+                $('#txttotal').val(response.total);
+                $('#txtRemarks').val(response.remarks);
+
+                // Populate table in modal
+                var tableBody = $('#inqRsptable tbody');
+                tableBody.empty();
+                if (response.subResponseDetails && response.subResponseDetails.length > 0) {
+                    $.each(response.subResponseDetails, function (index, res) {
+
+                        /* var isChecked = res.selected === 'Y' ? 'checked' : '';*/
+                        var row = '<tr>' +
+                            //'<td><input type="checkbox" class="select-checkbox" ' + isChecked + '></td>' +   
+                            '<td>' + res.doC_SERIAL + '</td>' +
+                            '<td>' + res.producT_CODE + '</td>' +
+                            '<td>' + res.producT_DESCRIPTION + '</td>' +
+                            '<td>' + res.countrY_REQUIREMENT + '</td>' +
+                            '<td>' + res.uom + '</td>' +
+                            '<td>' + res.qty + '</td>' +
+                            /* '<td class="qty-cell edit-mode"><input type="number" class="form-control qty-input" value="' + res.qty + '" /></td>' +*/
+                            '<td class="price-cell edit-mode"><input type="number" class="form-control price-input" style="width: 80px; height: 30px; font-size: 12px;" value="' + res.price + '" disabled /></td>' +
+                            '<td class="selected-qty-cell edit-mode"><input type="number" class="form-control qty-input" style="width: 80px;  height: 30px; font-size: 12px;" value="' + res.selecteD_QTY + '" disabled /></td>' +
+                            '<td class="total-cell edit-mode"><input type="text" class="form-control total-input" style="width: 110px;  height: 30px; font-size: 12px;" value="' + res.totaL_SUB.toFixed(2) + '" style="width: 90px;" disabled /></td>' +
+                            /*  '<td><button class="btn btn-primary btn-edit" type="button">Edit</button></td>' +*/
+                            '</tr>';
+
+                        tableBody.append(row);
+                    });
+                }
+                //$('#inqRsptable').DataTable({
+                //    "ordering": false   // Disable sorting 
+                //});
+                // Show modal 
+                $('#orderModal').modal('show');
+            }
+        });
+    },
+    GetResponseDetailsForAnalyzeBeforeChange: function () {
+        var selectedDocs = [];
+        $('#orderDetailsTable input[type="checkbox"]:checked').each(function () {
+            var docNo = $(this).closest('tr').find('.doc_no').text();
+            selectedDocs.push(docNo);
+        });
+
+
+        if (selectedDocs.length === 0) {
+            alert("Please select at least one item to analyze.");
+            return;
+        }
+
+        $.ajax({
+            url: '/Supplier/GetAnalyzeDetailsForOrder',
+            type: 'GET',
+            data: { documentNos: selectedDocs.join(',') },
+            success: function (data) {
+                if (data.success) {
+                    if ($.fn.DataTable.isDataTable('#analyzeTable')) {
+                        $('#analyzeTable').DataTable().destroy();
+                    }
+
+                    var productLowestPrices = {};
+                    var productEarliestDates = {};
+
+                    //function parseDate(dateString) {
+                    //    var parts = dateString.split('-');
+                    //    return new Date(parts[0], parts[1] - 1, parts[2]);
+                    //}
+                    function parseDate(dateString) {
+                        var parts = dateString.split('-');
+                        return new Date(parts[2], parts[1] - 1, parts[0]); // year, month - 1, day
+                    }
+
+
+                    data.response.forEach(function (item) {
+                        var productCode = item.subResponseDetails[0].producT_CODE;
+                        var price = item.subResponseDetails[0].price;
+                        var deliveryDate = parseDate(item.deliverY_DATE);
+
+                        if (!productLowestPrices[productCode] || productLowestPrices[productCode] > price) {
+                            productLowestPrices[productCode] = price;
+                        }
+
+                        if (!productEarliestDates[productCode] || productEarliestDates[productCode] > deliveryDate) {
+                            productEarliestDates[productCode] = deliveryDate;
+                        }
+                    });
+
+                    var lastProductCode = null;
+                    $('#dueDate').val(data.response[0].inqrY_DUE_DATE);
+                    console.log('duedate', data.response[0].inqrY_DUE_DATE);
+                    $('#analyzeTable').DataTable({
+                        data: data.response,
+                        columns: [
+                            {
+                                data: null,
+                                render: function () {
+                                    return '<input type="checkbox" class="checkbox">'; //0
+                                },
+                                orderable: false
+                            },
+                            { data: 'doC_NO', title: 'Response Number' }, //1
+                            { data: 'supplieR_CODE', title: 'Supplier Code' }, //2
+                            { data: 'supplieR_NAME', title: 'Supplier Name' }, //3
+                            { data: 'subResponseDetails[0].producT_CODE', title: 'Item Code' }, //4
+                            { data: 'subResponseDetails[0].producT_DESCRIPTION', title: 'Description' },  //5
+                            { data: 'subResponseDetails[0].uom', title: 'Packing' },//6
+                            { data: 'subResponseDetails[0].qty', title: 'Qty' },//7
+                            { data: 'subResponseDetails[0].selecteD_QTY', title: 'Available Qty' },//8
+                            { data: 'subResponseDetails[0].price', title: 'Price' },//9
+                            {
+                                data: null,
+                                title: 'Order Qty', //10
+                                render: function (data, type, row) {
+                                    return '<input type="number" class="form-control qty-input" style="width: 80px; height: 30px; font-size: 12px;" value="' + (row.orderQty || '') + '" disabled />';
+                                }
+                            },
+                            {
+                                data: null,
+                                title: 'Order Value',//11
+                                render: function (data, type, row) {
+                                    return '<input type="number" class="form-control value-input" value="' + (row.orderValue || '') + '" style="width: 110px; height: 30px; font-size: 12px;" disabled />';
+                                }
+                            },
+                            { data: 'deliverY_DATE', title: 'Delivery Date' }, //12
+
+                        ],
+                        columnDefs: [
+                            { orderable: false, targets: 0 }
+                        ],
+                        paging: true,
+                        searching: true,
+                        ordering: false,
+                        scrollY: '400px',
+                        scrollCollapse: true,
+                        scrollX: true,
+                        fixedHeader: false,
+                        autoWidth: true,
+                        initComplete: function () {
+
+                            var table = $('#analyzeTable').DataTable();
+                            table.rows().every(function (rowIdx, tableLoop, rowLoop) {
+                                var data = this.data();
+                                var currentProductCode = data.subResponseDetails[0].producT_CODE;
+
+                                if (lastProductCode && lastProductCode !== currentProductCode) {
+                                    var separatorRow = $('<tr class="group-separator"><td colspan="16" style="border-top: 1px dotted  #6c757d; "></td></tr>'); //colspan= "12"
+                                    $(table.row(rowIdx).node()).before(separatorRow);
+                                }
+                                //if (lastProductCode && lastProductCode !== currentProductCode) {
+                                //    var separatorRow = $('<tr class="group-separator" style="border-top: 1px dotted #6c757d;"></tr>');
+                                //    $(table.row(rowIdx).node()).before(separatorRow);
+                                //}
+
+                                // Highlight the price cell if it matches the lowest price for the product code       
+                                var price = data.subResponseDetails[0].price;
+                                if (price === productLowestPrices[currentProductCode]) {
+                                    $(table.row(rowIdx).node()).find('td:eq(9)').css({
+                                        'color': 'red',
+                                        'font-weight': 'bold' //8
+                                    });
+                                }
+
+                                // Highlight the delivery date cell 
+                                var deliveryDate = parseDate(data.deliverY_DATE);
+                                if (deliveryDate.getTime() === productEarliestDates[currentProductCode].getTime()) {
+                                    $(table.row(rowIdx).node()).find('td:eq(12)').css({
+                                        'color': 'green',
+                                        'font-weight': '400' //11  //bold
+                                    });
+                                }
+                                //
+
+                                if (ServerTime) {
+                                    let priceStartTime = sessionStorage.getItem("PRICE_START_TIME");
+
+                                    if (priceStartTime) {
+                                        let serverDate = parse12HourToDate(convertTo12Hour(ServerTime));
+                                        let priceDate = parse12HourToDate(priceStartTime);
+
+                                        if (serverDate < priceDate) {
+                                            $(table.row(rowIdx).node()).find('td:eq(9)').css('color', 'white'); //8
+                                            $(table.row(rowIdx).node()).find('td:eq(11) input').css('color', '#e9ecef'); //10
+                                            //$(table.row(rowIdx).node()).find('td:eq(8)').text('');
+                                            //$(table.row(rowIdx).node()).find('td:eq(10) input').val(''); 
+                                            $(table.row(rowIdx).node()).find('td:eq(9)').text('0'); //8
+                                            $(table.row(rowIdx).node()).find('td:eq(11) input').val('0'); //10 
+
+                                        }
+                                    }
+                                }
+
+                                lastProductCode = currentProductCode;
+                            });
+                        }
+                    });
+
+                    $('#analyzeModal').modal('show');
+                } else {
+                    alert("Error: " + data.message);
+                }
+            },
+            error: function (error) {
+                console.error("AJAX error", error);
+            }
+        });
+    },
+    GetResponseDetailsForAnalyze: function () {
+        var selectedDocs = [];
+        $('#orderDetailsTable input[type="checkbox"]:checked').each(function () {
+            var docNo = $(this).closest('tr').find('.doc_no').text();
+            selectedDocs.push(docNo);
+        });
+
+        if (selectedDocs.length === 0) {
+            alert("Please select at least one item to analyze.");
+            return;
+        }
+
+        $.ajax({
+            url: '/Supplier/GetAnalyzeDetailsForOrder',
+            type: 'GET',
+            data: { documentNos: selectedDocs.join(',') },
+            success: function (data) {
+                if (data.success) {
+                    if ($.fn.DataTable.isDataTable('#analyzeTable')) {
+                        $('#analyzeTable').DataTable().destroy();
+                    }
+
+                    var productLowestPrices = {};
+                    var productEarliestDates = {};
+
+                    function parseDate(dateString) {
+                        var parts = dateString.split('-');
+                        return new Date(parts[2], parts[1] - 1, parts[0]); // year, month - 1, day
+                    }
+
+                    data.response.forEach(function (item) {
+                        var productCode = item.subResponseDetails[0].producT_CODE;
+                        var price = item.subResponseDetails[0].price;
+                        var deliveryDate = parseDate(item.deliverY_DATE);
+
+                        if (!productLowestPrices[productCode] || productLowestPrices[productCode] > price) {
+                            productLowestPrices[productCode] = price;
+                        }
+
+                        if (!productEarliestDates[productCode] || productEarliestDates[productCode] > deliveryDate) {
+                            productEarliestDates[productCode] = deliveryDate;
+                        }
+                    });
+
+                    var lastProductCode = null;
+                    $('#dueDate').val(data.response[0].inqrY_DUE_DATE);
+                    console.log('duedate', data.response[0].inqrY_DUE_DATE);
+                    $('#analyzeTable').DataTable({
+                        data: data.response,
+                        columns: [
+                            {
+                                data: null,
+                                render: function () {
+                                    return '<input type="checkbox" class="checkbox">'; //0
+                                },
+                                orderable: false
+                            },
+                            { data: 'doC_NO', title: 'Response Number' }, //1
+                            { data: 'supplieR_CODE', title: 'Supplier Code' }, //2
+                            { data: 'supplieR_NAME', title: 'Supplier Name' }, //3
+                            { data: 'subResponseDetails[0].producT_CODE', title: 'Item Code' }, //4
+                            { data: 'subResponseDetails[0].producT_DESCRIPTION', title: 'Description' },  //5
+                            { data: 'subResponseDetails[0].uom', title: 'Packing' },//6
+                            { data: 'subResponseDetails[0].qty', title: 'Qty' },//7
+                            { data: 'subResponseDetails[0].selecteD_QTY', title: 'Available Qty' },//8
+                            { data: 'subResponseDetails[0].price', title: 'Price' },//9
+                            {
+                                data: null,
+                                title: 'Order Qty', //10
+                                render: function (data, type, row) {
+                                    return '<input type="number" class="form-control qty-input" style="width: 80px; height: 30px; font-size: 12px;" value="' + (row.orderQty || '') + '" disabled />';
+                                }
+                            },
+                            {
+                                data: null,
+                                title: 'Order Value',//11
+                                render: function (data, type, row) {
+                                    return '<input type="number" class="form-control value-input" value="' + (row.orderValue || '') + '" style="width: 110px; height: 30px; font-size: 12px;" disabled />';
+                                }
+                            },
+                            { data: 'deliverY_DATE', title: 'Delivery Date' }, //12
+
+                        ],
+                        columnDefs: [
+                            { orderable: false, targets: 0 }
+                        ],
+                        paging: true,
+                        searching: true,
+                        ordering: false,
+                        scrollY: '400px',
+                        scrollCollapse: true,
+                        scrollX: true,
+                        fixedHeader: false,
+                        autoWidth: true,
+                        drawCallback: function (settings) {
+                            var table = $('#analyzeTable').DataTable();
+                            var lastProductCode = null;
+
+                            table.rows({ page: 'current' }).every(function (rowIdx, tableLoop, rowLoop) {
+                                var data = this.data();
+                                var currentProductCode = data.subResponseDetails[0].producT_CODE;
+
+                                if (lastProductCode && lastProductCode !== currentProductCode) {
+                                    var separatorRow = $('<tr class="group-separator"><td colspan="16" style="border-top: 1px dotted  #6c757d; "></td></tr>');
+                                    $(table.row(rowIdx).node()).before(separatorRow);
+                                }
+
+                                var price = data.subResponseDetails[0].price;
+                                if (price === productLowestPrices[currentProductCode]) {
+                                    $(table.row(rowIdx).node()).find('td:eq(9)').css({
+                                        'color': 'red',
+                                        'font-weight': 'bold'
+                                    });
+                                }
+
+                                var deliveryDate = parseDate(data.deliverY_DATE);
+                                if (deliveryDate.getTime() === productEarliestDates[currentProductCode].getTime()) {
+                                    $(table.row(rowIdx).node()).find('td:eq(12)').css({
+                                        'color': 'green',
+                                        'font-weight': '400'
+                                    });
+                                }
+
+                                if (ServerTime) {
+                                    let priceStartTime = sessionStorage.getItem("PRICE_START_TIME");
+
+                                    if (priceStartTime) {
+                                        let serverDate = parse12HourToDate(convertTo12Hour(ServerTime));
+                                        let priceDate = parse12HourToDate(priceStartTime);
+
+                                        if (serverDate < priceDate) {
+                                            $(table.row(rowIdx).node()).find('td:eq(9)').css('color', 'white');
+                                            $(table.row(rowIdx).node()).find('td:eq(11) input').css('color', '#e9ecef');
+                                            $(table.row(rowIdx).node()).find('td:eq(9)').text('0');
+                                            $(table.row(rowIdx).node()).find('td:eq(11) input').val('0');
+                                        }
+                                    }
+                                }
+
+                                lastProductCode = currentProductCode;
+                            });
+                        }
+                    });
+
+                    $('#analyzeModal').modal('show');
+                } else {
+                    alert("Error: " + data.message);
+                }
+            },
+            error: function (error) {
+                console.error("AJAX error", error);
+            }
+        });
+    },
+
+    SaveOrder: function () {
+        var anyCheckboxSelected = false;
+        $('#analyzeTable tbody tr').each(function () {
+            var isChecked = $(this).find('td:eq(0) .checkbox').is(':checked');
+            if (isChecked) {
+                anyCheckboxSelected = true;
+                return false;
+            }
+        });
+
+        if (!anyCheckboxSelected) {
+            Swal.fire({
+                icon: 'warning',
+                text: 'No Item Selected to Create Order..!'
+            });
+            return;
+        }
+
+        var uniqueSupplierCodes = [];
+        $('#analyzeTable tbody tr').each(function () {
+            var supplierCode = $(this).find('td:eq(2)').text().trim();
+            if (supplierCode && !uniqueSupplierCodes.includes(supplierCode)) {
+                uniqueSupplierCodes.push(supplierCode);
+            }
+        });
+
+        var orderDetailViewModels = [];
+
+        uniqueSupplierCodes.forEach(function (supplierCode) {
+            var data = {
+                SUPPLIER_CODE: supplierCode,
+                ORDER_NO: "",
+                ORDER_DATE: "",
+                RESPONSE_DOC_NO: "",
+                INQUIRY_DOC_NO: $('#InquiryNumber').val(),
+                VALUE: 0,
+                ORDER_STATUS: "",
+                DUE_DATE: "",
+                DELIVERY_DATE: "",
+                SubOrderDetails: []
+            };
+            var sumOrderValue = 0;
+
+            $('#analyzeTable tbody tr').each(function () {
+                var currentSupplierCode = $(this).find('td:eq(2)').text().trim();
+                var isChecked = $(this).find('td:eq(0) .checkbox').is(':checked');
+                if (currentSupplierCode === supplierCode && isChecked) {
+                    var productCode = $(this).find('td:eq(4)').text().trim();
+                    var price = parseFloat($(this).find('td:eq(9)').text().trim());//8
+                    var orderQty = parseFloat($(this).find('td:eq(10) .qty-input').val().trim());//9
+                    var orderValue = parseFloat($(this).find('td:eq(11) .value-input').val().trim());//10
+                    isValid = true;
+
+                    if (isNaN(orderQty) || orderQty <= 0) {
+                        Swal.fire({
+                            icon: 'warning',
+                            text: 'Invalid Order Quantity for Supplier: ' + supplierCode + ' With Product: ' + productCode
+                        });
+                        isValid = false;
+                        return false;
+                    }
+                    if (isNaN(orderValue) || orderValue <= 0) {
+                        Swal.fire({
+                            icon: 'warning',
+                            text: 'Invalid Order Value for Supplier: ' + supplierCode + ' With Product: ' + productCode + ' ...Cannot Create Order !!'
+                        });
+                        isValid = false;
+                        return false;
+                    }
+
+
+                    var orderValue = orderQty * price; // Calculate total value
+
+                    var SubOrderDetail = {
+                        DESCRIPTION: $(this).find('td:eq(5)').text().trim(),//5
+                        PRODUCT_CODE: $(this).find('td:eq(4)').text().trim(),//4
+                        PACKING: $(this).find('td:eq(6)').text().trim(),//ADDED
+                        QTY: parseInt($(this).find('td:eq(7)').text().trim()),//6  requested
+                        AVAILABLE_QTY: $(this).find('td:eq(8)').text().trim(),//7 supplier
+                        PRICE: price.toFixed(2),
+                        ORDER_QTY: orderQty.toFixed(2),  //admin
+                        TOTAL_VALUE: orderValue.toFixed(2), // Assign calculated total value
+                        ORDER_NO: "",
+                        SL_NO: 0,
+                        RECEIVED_QTY: 0,
+                        STATUS: ""
+                    };
+
+                    data.SubOrderDetails.push(SubOrderDetail);
+                    data.RESPONSE_DOC_NO = $(this).find('td:eq(1)').text().trim();
+                    data.DELIVERY_DATE = $(this).find('td:eq(12)').text();//11
+                    data.DUE_DATE = $('#dueDate').val();
+
+                    sumOrderValue += orderValue;
+                    data.VALUE = sumOrderValue.toFixed(2);
+                }
+            });
+
+            orderDetailViewModels.push(data);
+        });
+
+        if (!isValid) {
+            return;
+        }
+
+        console.log('dataToController', orderDetailViewModels);
+        //Before adding LogAudit
+        //$.ajax({  
+        //    url: "/Supplier/OrderCreation",
+        //    dataType: "json",
+        //    data: JSON.stringify(orderDetailViewModels),
+        //    method: "POST",
+        //    contentType: "application/json",
+        //    success: function (res) {
+        //        if (res === "success") {
+        //            Swal.fire("", "Order Saved Successfully...", "success")
+        //                .then(function () {
+        //                    // location.reload();
+        //                    window.location.href = "/Admin/Dashboard";
+        //                });
+        //        }
+        //    }
+        //});
+        // Audit Log Details
+        const loggedInUser = $('#usernameContainer').data('username');
+        const systemIP = $('#ipContainer').data('ipaddress');
+        const formattedDate = formatDateForOracle(new Date());
+        const osVersion = OrderCreation.getOSVersion(navigator.userAgent);
+        const DefLoc = "SGC";
+
+        const logAuditData = {
+            MACHINENAME: loggedInUser,
+            LOCAL_TIME: formattedDate,
+            DEF_BASE_LOC: DefLoc,
+            DEF_USER: loggedInUser,
+            APPLICATIONNAME: "SupplierInquiryPortal-Order()",
+            DEF_YEAR: new Date().getFullYear(),
+            PRODUCTVERSION: "",
+            OSVERSION: osVersion,
+            APP_USERNAME: loggedInUser,
+            FORM_NAME: "ORDER CREATION",
+            IP: systemIP
+        };
+
+        // Attach audit log data to each order
+        orderDetailViewModels.forEach(order => {
+            order.LogAuditDT = logAuditData;
+        });
+
+        console.log('Saving Orders to SQL only:', orderDetailViewModels);
+
+        $.ajax({
+            url: "/Supplier/OrderCreation",
+            method: "POST",
+            dataType: "json",
+            contentType: "application/json",
+            data: JSON.stringify(orderDetailViewModels),
+            success: function (res) {
+                if (res === "success") {
+                    Swal.fire("Success", "Order Saved Successfully in Both SQL and Oracle..", "success").then(() => {
+                        window.location.href = "/Admin/Dashboard";
+                    });
+                } else {
+                    Swal.fire("Error", res.message || "Order creation failed.", "error");
+                }
+            },
+            error: function (err) {
+                console.error("SQL Save Error:", err);
+                Swal.fire("Error", "Something went wrong while saving the order in SQL.", "error");
+            }
+        });
+
+    },
+    getServerTime: function (callback) {
+        fetch('/Supplier/GetServerTime', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            }
+        })
+            .then(res => res.json())
+            .then(data => {
+                ServerTime = data.serverTime;
+                console.log("Server Time (Global):", ServerTime);
+
+                if (callback && typeof callback === 'function') {
+                    callback(ServerTime);
+                }
+            })
+            .catch(error => {
+                console.error("Error fetching server time:", error);
+            });
+    },
+    getOSVersion: function (userAgent) {
+        var osVersion = "";
+
+        // Check for specific Windows OS versions
+        if (userAgent.includes("Windows NT 6.2")) {
+            osVersion = "Microsoft Windows NT 6.2.9200.0"; // Windows 8
+        } else if (userAgent.includes("Windows NT 10.0")) {
+            osVersion = "Microsoft Windows NT 10.0"; // Windows 10
+        } else if (userAgent.includes("Windows NT 6.1")) {
+            osVersion = "Microsoft Windows NT 6.1.7601.0"; // Windows 7
+        } else if (userAgent.includes("Windows NT 6.0")) {
+            osVersion = "Microsoft Windows NT 6.0.6002.0"; // Windows Vista
+        } else if (userAgent.includes("Windows NT 5.1")) {
+            osVersion = "Microsoft Windows NT 5.1.2600.0"; // Windows XP
+        } else {
+            osVersion = "Unknown OS"; // For other cases
+        }
+
+        return osVersion;
+    },
+
+}
+
+function formatDateForOracle(date) {
+    var d = new Date(date);
+
+    var day = ("0" + d.getDate()).slice(-2);
+    var monthNames = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+    var month = monthNames[d.getMonth()];
+    var year = d.getFullYear();
+    var hours = d.getHours();
+    var minutes = ("0" + d.getMinutes()).slice(-2);
+    var seconds = ("0" + d.getSeconds()).slice(-2);
+
+    var ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12;
+    hours = hours ? ("0" + hours).slice(-2) : '12';
+
+    return `${day}/${month}/${year} ${hours}:${minutes}:${seconds} ${ampm}`;
+}
+function validateQtyInput(input) {
+    if (input.value < 1) {
+        input.value = 1;
+    }
+}
+function convertTo12Hour(time24) {
+    const [hour, minute] = time24.split(':');
+    const h = parseInt(hour);
+    const suffix = h >= 12 ? 'PM' : 'AM';
+    const hour12 = ((h + 11) % 12 + 1);
+    return `${hour12}:${minute} ${suffix}`;
+}
+
+function parse12HourToDate(time12h) {
+    const date = new Date();
+    const match = time12h.match(/(\d+):(\d+)\s?(AM|PM)/i);
+    if (!match) return date;
+    let [_, hour, minute, period] = match;
+    hour = parseInt(hour);
+    minute = parseInt(minute);
+    if (period.toUpperCase() === 'PM' && hour !== 12) hour += 12;
+    if (period.toUpperCase() === 'AM' && hour === 12) hour = 0;
+    date.setHours(hour, minute, 0, 0);
+    return date;
+}
+
+$(document).ready(function () {
+
+    OrderCreation.GetAllInquiry();
+
+    $('#btnLoad').on('click', function () {
+        $('#orders').show();
+        $('#orderDetails').show();
+        OrderCreation.GetResponseMainDtails();
+    });
+    $('#orderDetailsTable').on('click', '#btnresView', function () {
+        var docNo = $(this).closest('tr').find('.doc_no').text();
+        /*window.location.href = "/Supplier/ResponseOrder?docNo=" + docNo;*/
+        OrderCreation.GetResponseDetailsForOrder(docNo);
+    });
+    $('#orderModal').modal({
+        backdrop: 'static',
+        keyboard: false
+    });
+    $('#modalResponseClose').on('click', function () {
+        $('#orderModal').modal('hide');
+    });
+    $('#analyzeModal').modal({
+        backdrop: 'static',
+        keyboard: false
+    });
+    $('#modalAnalyzeClose').on('click', function () {
+        $('#analyzeModal').modal('hide');
+    });
+
+    $('.btn-analyze').on('click', function () {
+        if ($('#orderDetailsTable input[type="checkbox"]:checked').length === 0) {
+            swal.fire("", "Please Select at least One Item to Analyze...!!", "warning");
+            return;
+        }
+
+        $('#analyzeModal').modal('show');
+
+        OrderCreation.getServerTime(function () {
+            OrderCreation.GetResponseDetailsForAnalyze();
+        });
+    });
+
+    $('#btnCreateOrder').click(function () {
+        OrderCreation.SaveOrder();
+    });
+
+
+    $('#analyzeTable tbody').on('change', '.checkbox', function () {
+        var $row = $(this).closest('tr');
+        var isChecked = $(this).is(':checked');
+        $row.find('.qty-input').prop('disabled', !isChecked);
+        $row.find('td:eq(9) .qty-input').val('');
+        $row.find('td:eq(10) .value-input').val('');
+    });
+
+    $(document).on('input change', '.qty-input', function () {
+        var $input = $(this);
+        var orderQty = parseFloat($input.val().trim());
+        var $row = $input.closest('tr');
+        var Availqty = parseInt($row.find('td:eq(8)').text().trim());//7
+        var price = parseFloat($row.find('td:eq(9)').text().trim());//8
+
+        if (isNaN(orderQty) || orderQty <= 0) {
+            $input.val('');
+            $row.find('td:eq(11) .value-input').val(''); //10
+            Swal.fire({
+                icon: 'warning',
+                text: 'Order Qty Must be Greater than Zero!'
+            });
+            return;
+        }
+
+        if (orderQty > Availqty) {
+            Swal.fire({
+                icon: 'warning',
+                text: 'Order Quantity Exceeds Available Quantity For the Selected Item..!!'
+            });
+            $input.val('');
+            $row.find('td:eq(11) .value-input').val('');//10
+            return;
+        }
+
+        var orderValue = orderQty * price;
+        $row.find('td:eq(11) .value-input').val(orderValue.toFixed(2));//10
+
+        // Code for handling the 'change' event functionality 
+        var currentItemCode = $row.find('td:eq(4)').text().trim();
+        var currentOrderQty = parseInt($input.val().trim(), 10);
+        var currentPrice = parseFloat($row.find('td:eq(9)').text().trim());//8
+        var lowerPriceFound = false;
+        var lowerPricedItemCode = "";
+        var lowerPricedSupplierCode = "";
+        var lowerPricedPrice = 0;
+        var totalOrderQty = 0;
+
+        var limit = parseInt($row.find('td:eq(7)').text().trim(), 10);//6
+
+        $('#analyzeTable tbody tr').each(function () {
+            var $thisRow = $(this);
+            var itemCode = $thisRow.find('td:eq(4)').text().trim();
+            //var orderQty = parseInt($thisRow.find('td:eq(9) .qty-input').val().trim(), 10);
+            var orderQty = parseInt(($thisRow.find('td:eq(10) .qty-input').val() || '').trim(), 10);//9
+
+            if (itemCode === currentItemCode) {
+                totalOrderQty += orderQty;
+            }
+        });
+
+        //$('#analyzeTable tbody tr').each(function () {
+        //    var $thisRow = $(this);
+        //    var itemCode = $thisRow.find('td:eq(4)').text().trim();
+        //    //var itemCode = $thisRow.find('.item-code').text().trim();
+        //    var supplierCode = $thisRow.find('td:eq(2)').text().trim();
+        //    var price = parseFloat($thisRow.find('td:eq(9)').text().trim());//8
+        //    //var orderQty = parseInt($thisRow.find('td:eq(9) .qty-input').val().trim(), 10);
+        //    var orderQty = parseInt(($thisRow.find('td:eq(10) .qty-input').val() || '').trim(), 10);//9
+
+        //    if (itemCode === currentItemCode &&
+        //        !$thisRow.find('td:eq(0) .checkbox').is(':checked') && price < currentPrice && (isNaN(orderQty) || orderQty <= 0)) {
+        //        lowerPriceFound = true;
+        //        lowerPricedItemCode = itemCode;
+        //        lowerPricedSupplierCode = supplierCode;
+        //        lowerPricedPrice = price;
+        //        return false; // Break out of the loop 
+        //    }
+
+        //    // Validation for checked suppliers (must have an orderQty > 0) -EXTRA VALIDATION
+        //    //if ($thisRow.find('td:eq(0) .checkbox').is(':checked') &&
+        //    //    price < currentPrice &&
+        //    //    (isNaN(orderQty) || orderQty <= 0)) {
+
+        //    //    Swal.fire({
+        //    //        icon: 'warning',
+        //    //        text: `Selected Supplier ${supplierCode} for item code ${itemCode} with the Lowest Price must have an Order Quantity Greater than Zero!`
+        //    //    });
+        //    //    return false; // Prevent further execution if validation fails
+        //    //}
+        //});
+        // Check if lowest-priced supplier is selected but order qty is zero
+        $('#analyzeTable tbody tr').each(function () {
+            var $thisRow = $(this);
+            var itemCode = $thisRow.find('td:eq(4)').text().trim();
+            var supplierCode = $thisRow.find('td:eq(2)').text().trim();
+            var price = parseFloat($thisRow.find('td:eq(9)').text().trim());
+            var orderQty = parseInt(($thisRow.find('td:eq(10) .qty-input').val() || '').trim(), 10);
+            var isChecked = $thisRow.find('td:eq(0) .checkbox').is(':checked');
+
+            if (itemCode === currentItemCode && isChecked) {
+                var isLowest = true;
+
+                $('#analyzeTable tbody tr').each(function () {
+                    var $compareRow = $(this);
+                    var compareItemCode = $compareRow.find('td:eq(4)').text().trim();
+                    var comparePrice = parseFloat($compareRow.find('td:eq(9)').text().trim());
+
+                    if (compareItemCode === itemCode && comparePrice < price) {
+                        isLowest = false;
+                    }
+                });
+
+                if (isLowest && (!orderQty || orderQty <= 0)) {
+                    Swal.fire({
+                        icon: 'warning',
+                        //text: `Order quantity must be greater than zero for the selected lowest-priced supplier (${supplierCode}) for item code ${itemCode}.`
+                        text: ` Please Enter an Order Quantity Greater than Zero for the Selected Lowest-priced Supplier (${supplierCode}) and Item code ${itemCode}...!!`
+                    });
+                    $thisRow.find('td:eq(10) .qty-input').focus();
+                    return false;
+                }
+            }
+        });
+
+        if (totalOrderQty > limit) {
+            Swal.fire({
+                icon: 'warning',
+                text: `The total order quantity (${totalOrderQty}) for item code ${currentItemCode} cannot exceed the limit (${limit})!`
+            });
+            $row.find('td:eq(10) .qty-input').val(''); //9
+            $row.find('td:eq(11) .value-input').val(''); //10
+            return;
+        }
+
+        if (lowerPriceFound) {
+            Swal.fire({
+                icon: 'warning',
+                text: `There is an Un-assigned Supplier (${lowerPricedSupplierCode}) with a Lower Price (${lowerPricedPrice}) for the same Item Code (${lowerPricedItemCode}) ..!!`
+            });
+        }
+    });
+});
